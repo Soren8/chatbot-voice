@@ -5,25 +5,8 @@
 set -euo pipefail
 
 STT_MODEL="${STT_MODEL_ID:-nvidia/parakeet-tdt-0.6b-v2}"
-
-# Read tts_provider and voice_gpu_device from .config.yml (same source of truth as the Rust webserver).
-_cfg=$(python3 - <<'PYEOF'
-import sys
-try:
-    import yaml
-    with open("/app/.config.yml") as f:
-        cfg = yaml.safe_load(f) or {}
-    provider = cfg.get("tts_provider", "kokoro").lower()
-    gpu = str(cfg.get("voice_gpu_device", 0))
-except Exception as e:
-    print(f"Error reading config: {e}", file=sys.stderr)
-    provider = "kokoro"
-    gpu = "0"
-print(f"{provider} {gpu}")
-PYEOF
-)
-TTS_PROVIDER=$(echo "$_cfg" | cut -d' ' -f1)
-export CUDA_VISIBLE_DEVICES=$(echo "$_cfg" | cut -d' ' -f2)
+export TTS_PROVIDER="${TTS_PROVIDER:-kokoro}"
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0}"
 
 echo "[start] tts_provider=${TTS_PROVIDER}"
 echo "[start] CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES}"

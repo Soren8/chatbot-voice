@@ -19,7 +19,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from src.main import KokoroTtsRequest, kokoro_tts, stt
+from src.main import AudioSpeechRequest, audio_speech, transcriptions
 from src.service import InferenceService
 from src.settings import VoiceSettings
 
@@ -56,7 +56,7 @@ class FakeKokoroPipeline:
 def _tts_stub(service):
     return SimpleNamespace(
         app=SimpleNamespace(
-            state=SimpleNamespace(inference_service=service)
+            state=SimpleNamespace(inference_service=service, voice_settings=_settings())
         )
     )
 
@@ -66,6 +66,7 @@ def _stt_stub(service, converter):
         app=SimpleNamespace(
             state=SimpleNamespace(
                 inference_service=service,
+                voice_settings=_settings(),
                 audio_converter=converter,
             )
         )
@@ -108,8 +109,9 @@ class TestBlockedTtsBlocksShutdown(unittest.TestCase):
 
             async def run():
                 route_task = asyncio.create_task(
-                    kokoro_tts(
-                        KokoroTtsRequest(text="hi"), _tts_stub(service)
+                    audio_speech(
+                        AudioSpeechRequest(model="kokoro", input="hi"),
+                        _tts_stub(service),
                     )
                 )
                 entered_ok = await asyncio.to_thread(entered.wait, 5.0)
@@ -169,7 +171,7 @@ class TestCancelledSttKeepsStagingFile(unittest.TestCase):
 
             async def run():
                 route_task = asyncio.create_task(
-                    stt(
+                    transcriptions(
                         _stt_stub(service, _wav_converter),
                         _FakeAudio(b"raw"),
                     )
@@ -224,8 +226,9 @@ class TestShutdownRejectsNewAdmission(unittest.TestCase):
 
         async def run():
             with self.assertRaisesRegex(Exception, "shut"):
-                await kokoro_tts(
-                    KokoroTtsRequest(text="hi"), _tts_stub(service)
+                await audio_speech(
+                    AudioSpeechRequest(model="kokoro", input="hi"),
+                    _tts_stub(service),
                 )
 
         asyncio.run(run())
@@ -242,7 +245,7 @@ class TestShutdownRejectsNewAdmission(unittest.TestCase):
 
         async def run():
             with self.assertRaisesRegex(Exception, "shut"):
-                await stt(
+                await transcriptions(
                     _stt_stub(service, _wav_converter),
                     _FakeAudio(b"raw"),
                 )
@@ -274,7 +277,7 @@ class TestWorkerErrorCleansStagingFile(unittest.TestCase):
             from fastapi import HTTPException
 
             with self.assertRaisesRegex(HTTPException, "decode boom"):
-                await stt(
+                await transcriptions(
                     _stt_stub(service, _wav_converter),
                     _FakeAudio(b"raw"),
                 )
@@ -300,8 +303,9 @@ class TestFailedStartCleansUp(unittest.TestCase):
 
         async def run():
             with self.assertRaisesRegex(Exception, "no threads|shut|500"):
-                await kokoro_tts(
-                    KokoroTtsRequest(text="hi"), _tts_stub(service)
+                await audio_speech(
+                    AudioSpeechRequest(model="kokoro", input="hi"),
+                    _tts_stub(service),
                 )
 
         loop = asyncio.new_event_loop()

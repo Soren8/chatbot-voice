@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import src.service as voice_service
-from src.main import KokoroTtsRequest, kokoro_tts, stt
+from src.main import AudioSpeechRequest, audio_speech, transcriptions
 from src.service import InferenceService
 from src.settings import VoiceSettings
 
@@ -42,7 +42,7 @@ class FakeSttModel:
 
 def _tts_stub(service):
     return SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(inference_service=service))
+        app=SimpleNamespace(state=SimpleNamespace(inference_service=service, voice_settings=_settings()))
     )
 
 
@@ -106,7 +106,7 @@ class TestSuccessSettlesAfterCleanup(unittest.TestCase):
 
             async def run():
                 route_task = asyncio.create_task(
-                    stt(_stt_stub(service, _wav_converter), _FakeAudio(b"raw"))
+                    transcriptions(_stt_stub(service, _wav_converter), _FakeAudio(b"raw"), None)
                 )
                 entered_ok = await asyncio.to_thread(entered.wait, 5.0)
                 self.assertTrue(entered_ok, "worker must reach cleanup")
@@ -164,7 +164,7 @@ class TestErrorSettlesAfterCleanup(unittest.TestCase):
                 from fastapi import HTTPException
 
                 route_task = asyncio.create_task(
-                    stt(_stt_stub(service, _wav_converter), _FakeAudio(b"raw"))
+                    transcriptions(_stt_stub(service, _wav_converter), _FakeAudio(b"raw"), None)
                 )
                 entered_ok = await asyncio.to_thread(entered.wait, 5.0)
                 self.assertTrue(entered_ok, "worker must reach cleanup")
@@ -216,7 +216,7 @@ class TestSttStartFailureCleansFile(unittest.TestCase):
             from fastapi import HTTPException
 
             with self.assertRaisesRegex(HTTPException, "no threads"):
-                await stt(_stt_stub(service, _wav_converter), _FakeAudio(b"r"))
+                await transcriptions(_stt_stub(service, _wav_converter), _FakeAudio(b"r"), None)
 
         loop = asyncio.new_event_loop()
         try:
@@ -262,7 +262,7 @@ class TestSttAdmissionRejectionCleansFile(unittest.TestCase):
 
         async def run():
             with self.assertRaisesRegex(Exception, "shut"):
-                await stt(_stt_stub(service, _wav_converter), _FakeAudio(b"r"))
+                await transcriptions(_stt_stub(service, _wav_converter), _FakeAudio(b"r"), None)
 
         with mock.patch.object(service, "_stage_wav", _recording_stage):
             asyncio.run(run())
@@ -294,7 +294,7 @@ class TestCancelledSttStagingCleansFile(unittest.TestCase):
 
         async def run():
             route_task = asyncio.create_task(
-                stt(_stt_stub(service, _wav_converter), _FakeAudio(b"raw"))
+                transcriptions(_stt_stub(service, _wav_converter), _FakeAudio(b"raw"), None)
             )
             entered_ok = await asyncio.to_thread(entered.wait, 5.0)
             self.assertTrue(entered_ok, "staging worker must reach its gate")
@@ -396,7 +396,7 @@ class TestCancelledTtsShutdownAccounting(unittest.TestCase):
 
             async def run():
                 route_task = asyncio.create_task(
-                    kokoro_tts(KokoroTtsRequest(text="hi"), _tts_stub(service))
+                    audio_speech(AudioSpeechRequest(model="kokoro", input="hi"), _tts_stub(service))
                 )
                 entered_ok = await asyncio.to_thread(entered.wait, 5.0)
                 self.assertTrue(entered_ok, "worker must block")
@@ -467,7 +467,7 @@ class TestCombinedStreamJobShutdown(unittest.TestCase):
                 first = await asyncio.wait_for(gen.__anext__(), timeout=5.0)
                 self.assertEqual(first, b"pcm:s1")
                 route_task = asyncio.create_task(
-                    kokoro_tts(KokoroTtsRequest(text="job"), _tts_stub(service))
+                    audio_speech(AudioSpeechRequest(model="kokoro", input="job"), _tts_stub(service))
                 )
                 self.assertTrue(
                     await asyncio.to_thread(entered_job.wait, 5.0),
@@ -525,7 +525,7 @@ class TestCombinedStreamJobShutdown(unittest.TestCase):
                 first = await asyncio.wait_for(gen.__anext__(), timeout=5.0)
                 self.assertEqual(first, b"pcm:s1")
                 route_task = asyncio.create_task(
-                    kokoro_tts(KokoroTtsRequest(text="job"), _tts_stub(service))
+                    audio_speech(AudioSpeechRequest(model="kokoro", input="job"), _tts_stub(service))
                 )
                 self.assertTrue(
                     await asyncio.to_thread(entered_job.wait, 5.0),

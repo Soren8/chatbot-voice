@@ -1,11 +1,11 @@
 """Voice-service settings resolved once at startup.
 
-Raw ``.config.yml`` read with no ``${VAR}`` substitution (the Rust webserver
-expands; Python keeps values verbatim). ``tts_provider`` lowercases to
-``"kokoro"`` by default; ``STT_MODEL_ID`` env defaults to
+``tts_provider`` comes from ``TTS_PROVIDER`` (lowercased, default
+``"kokoro"``); ``default_voice`` comes from ``TTS_VOICE`` (default
+``"af_heart"``). ``STT_MODEL_ID`` defaults to
 ``nvidia/parakeet-tdt-0.6b-v2``; ``device`` is ``cuda:{CUDA_VISIBLE_DEVICES}``
-(verbatim) when CUDA is available, else ``cuda:0`` or ``cpu``. Sample rates:
-Kokoro 24000, Parakeet 16000. No torch/numpy/FastAPI imports.
+when CUDA is available, else ``cuda:0`` or ``cpu``. Sample rates: Kokoro
+24000, Parakeet 16000. No torch/numpy/FastAPI imports.
 """
 
 from __future__ import annotations
@@ -14,41 +14,11 @@ import os
 from dataclasses import dataclass
 from typing import Callable, Mapping, Optional
 
-DEFAULT_CONFIG_PATH = "/app/.config.yml"
 DEFAULT_TTS_PROVIDER = "kokoro"
+DEFAULT_VOICE = "af_heart"
 DEFAULT_STT_MODEL_ID = "nvidia/parakeet-tdt-0.6b-v2"
 KOKORO_SAMPLE_RATE = 24000
 PARAKEET_SAMPLE_RATE = 16000
-
-
-def _load_yaml_mapping(config_path: str) -> dict:
-    """Load the raw YAML mapping, returning {} on any failure.
-
-    Preserves the historical ``except Exception: return default`` behavior:
-    missing file, missing ``yaml`` package, or unparsable content all fall
-    back to defaults. No ``${VAR}`` substitution is performed (unlike Rust).
-    """
-    try:
-        import yaml  # type: ignore
-    except Exception:
-        return {}
-    try:
-        with open(config_path) as f:
-            cfg = yaml.safe_load(f) or {}
-        if isinstance(cfg, dict):
-            return cfg
-        return {}
-    except Exception:
-        return {}
-
-
-def read_tts_provider(config_path: str = DEFAULT_CONFIG_PATH) -> str:
-    """Read the raw ``tts_provider`` value, lowercased, default ``"kokoro"``."""
-    cfg = _load_yaml_mapping(config_path)
-    try:
-        return str(cfg.get("tts_provider", DEFAULT_TTS_PROVIDER)).lower()
-    except Exception:
-        return DEFAULT_TTS_PROVIDER
 
 
 def _default_cuda_available() -> bool:
@@ -89,27 +59,28 @@ class VoiceSettings:
     device: str
     stt_model_id: str
     tts_provider: str
+    default_voice: str = DEFAULT_VOICE
     kokoro_sample_rate: int = KOKORO_SAMPLE_RATE
     parakeet_sample_rate: int = PARAKEET_SAMPLE_RATE
 
 
 def resolve_settings(
     env: Optional[Mapping[str, str]] = None,
-    config_path: str = DEFAULT_CONFIG_PATH,
     cuda_available: Optional[Callable[[], bool]] = None,
 ) -> VoiceSettings:
     """Resolve settings explicitly at startup (no import-time side effects).
 
     ``env`` defaults to ``os.environ``; ``cuda_available`` defaults to a
-    guarded torch probe. ``config_path`` defaults to ``/app/.config.yml`` to
-    preserve the historical hardcoded path.
+    guarded torch probe.
     """
     mapping: Mapping[str, str] = env if env is not None else os.environ
-    tts_provider = read_tts_provider(config_path)
+    tts_provider = str(mapping.get("TTS_PROVIDER", DEFAULT_TTS_PROVIDER)).lower()
+    default_voice = str(mapping.get("TTS_VOICE", DEFAULT_VOICE))
     stt_model_id = str(mapping.get("STT_MODEL_ID", DEFAULT_STT_MODEL_ID))
     device = resolve_device(mapping, cuda_available)
     return VoiceSettings(
         device=device,
         stt_model_id=stt_model_id,
         tts_provider=tts_provider,
+        default_voice=default_voice,
     )

@@ -5,7 +5,7 @@ owned ``InferenceService``, and loads it — including factory-injected test
 services, so tests exercise the same startup path and failure. Every route
 uses ``request.app.state.inference_service``. Startup load failures propagate
 and the app never starts degraded. HTTP shapes: non-streaming TTS returns
-400/500 with ``application/octet-stream`` + ``X-Sample-Rate``; streaming TTS
+400/500 with ``audio/pcm`` + ``X-Sample-Rate``; streaming TTS
 returns 400 before streaming starts, and a mid-stream failure ends the stream
 after the status is sent. STT returns 400/422/500 with WAV staging owned by the service worker through its actual exit; health reports
 the owned service's flags. Streaming uses a service-owned daemon thread per
@@ -21,7 +21,7 @@ import asyncio
 import logging
 from contextlib import aclosing, asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -83,21 +83,28 @@ def health(request: Request):
 
 # ── Kokoro TTS ────────────────────────────────────────────────────────────────
 
-class KokoroTtsRequest(BaseModel):
-    text: str
-    voice: str = "af_heart"
+class AudioSpeechRequest(BaseModel):
+    model: str
+    input: str
+    voice: str | None = None
+    response_format: str = "pcm"
 
 
-@router.post("/v1/tts/kokoro")
-async def kokoro_tts(req: KokoroTtsRequest, request: Request):
-    if not req.text.strip():
+@router.post("/v1/audio/speech")
+async def audio_speech(req: AudioSpeechRequest, request: Request):
+    if not req.input.strip():
         raise HTTPException(status_code=400, detail="text is required")
+    if req.response_format != "pcm":
+        raise HTTPException(status_code=400, detail="response_format must be pcm")
 
     service: InferenceService = request.app.state.inference_service
+    voice_settings: VoiceSettings = request.app.state.voice_settings
+    voice = req.voice or voice_settings.default_voice
+    logger.info("OpenAI audio speech request model=%s voice=%s", req.model, voice)
     try:
         pcm, sr = await service.synthesize_kokoro_async(
-            text=req.text,
-            voice=req.voice,
+            text=req.input,
+            voice=voice,
         )
     except Exception as exc:
         logger.exception("Kokoro TTS synthesis failed")
@@ -105,9 +112,14 @@ async def kokoro_tts(req: KokoroTtsRequest, request: Request):
 
     return Response(
         content=pcm,
-        media_type="application/octet-stream",
+        media_type="audio/pcm",
         headers={"X-Sample-Rate": str(sr)},
     )
+
+
+class KokoroTtsRequest(BaseModel):
+    text: str
+    voice: str = "af_heart"
 
 
 @router.post("/v1/tts/kokoro/stream")
@@ -141,9 +153,13 @@ async def kokoro_tts_stream(req: KokoroTtsRequest, request: Request):
 
 # ── STT ───────────────────────────────────────────────────────────────────────
 
-@router.post("/v1/stt")
-async def stt(request: Request, audio: UploadFile = File(...)):
-    raw = await audio.read()
+@router.post("/v1/audio/transcriptions")
+async def transcriptions(
+    request: Request,
+    file: UploadFile = File(...),
+    model: str | None = Form(default=None),
+):
+    raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="audio file is empty")
 

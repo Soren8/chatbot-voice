@@ -1,11 +1,11 @@
-"""CPU ownership tests for the FastAPI voice service (MOD-015).
+"""CPU ownership tests for the FastAPI voice service.
 
 Given independently built apps with injected fake inference services, when
-lifespan runs and TTS/STT routes are called over real HTTP, then lifespan
-loads the injected service on the same startup path, health and every route
-resolve that same owner, two apps stay isolated, startup failures propagate,
-and error mapping plus WAV tempfile cleanup hold. No torch/numpy/nemo/kokoro
-imports; ``fastapi``/``httpx``/``yaml`` are required.
+lifespan runs and OpenAI-compatible TTS/STT routes are called over real HTTP,
+then lifespan loads the injected service on the same startup path, health and
+every route resolve that same owner, two apps stay isolated, startup failures
+propagate, and error mapping plus WAV tempfile cleanup hold. No torch/numpy/
+nemo/kokoro imports; ``fastapi``/``httpx``/``python-multipart`` are required.
 """
 
 import os
@@ -18,11 +18,12 @@ from src.service import InferenceService
 from src.settings import VoiceSettings
 
 
-def _settings(provider="kokoro"):
+def _settings(provider="kokoro", voice="af_heart"):
     return VoiceSettings(
         device="cpu",
         stt_model_id="test/stt",
         tts_provider=provider,
+        default_voice=voice,
     )
 
 
@@ -104,11 +105,12 @@ class TestLifespanOwnership(unittest.TestCase):
                 second_health = second_client.get("/health").json()
 
                 first_tts = first_client.post(
-                    "/v1/tts/kokoro", json={"text": "hi"}
+                    "/v1/audio/speech", json={"model": "kokoro", "input": "hi"}
                 )
                 second_stt = second_client.post(
-                    "/v1/stt",
-                    files={"audio": ("r.webm", b"bytes", "audio/webm")},
+                    "/v1/audio/transcriptions",
+                    data={"model": "parakeet"},
+                    files={"file": ("r.webm", b"bytes", "audio/webm")},
                 )
 
         self.assertEqual(
@@ -168,14 +170,14 @@ class TestLifespanOwnership(unittest.TestCase):
             with TestClient(shipped) as client:
                 pipeline.calls.clear()
                 health = client.get("/health")
-                tts = client.post("/v1/tts/kokoro", json={"text": "hi"})
+                tts = client.post("/v1/audio/speech", json={"model": "kokoro", "input": "hi"})
                 stream = client.post("/v1/tts/kokoro/stream", json={"text": "hi"})
-                blank = client.post("/v1/tts/kokoro", json={"text": ""})
+                blank = client.post("/v1/audio/speech", json={"model": "kokoro", "input": ""})
                 stt = client.post(
-                    "/v1/stt", files={"audio": ("r.webm", b"raw", "audio/webm")}
+                    "/v1/audio/transcriptions", files={"file": ("r.webm", b"raw", "audio/webm")}
                 )
                 empty = client.post(
-                    "/v1/stt", files={"audio": ("e.webm", b"", "audio/webm")}
+                    "/v1/audio/transcriptions", files={"file": ("e.webm", b"", "audio/webm")}
                 )
         finally:
             shipped.state.pending_service = prev_service
@@ -203,7 +205,7 @@ class TestTtsRoutes(unittest.TestCase):
 
         with TestClient(app) as client:
             pipeline.calls.clear()
-            response = client.post("/v1/tts/kokoro", json={"text": "  "})
+            response = client.post("/v1/audio/speech", json={"model": "kokoro", "input": "  "})
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["detail"], "text is required")
@@ -216,14 +218,42 @@ class TestTtsRoutes(unittest.TestCase):
         with TestClient(app) as client:
             pipeline.calls.clear()
             response = client.post(
-                "/v1/tts/kokoro", json={"text": "hello", "voice": "af_heart"}
+                "/v1/audio/speech", json={"model": "kokoro", "input": "hello", "voice": "af_heart"}
             )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.content, b"pcm:apcm:b")
         self.assertEqual(response.headers["X-Sample-Rate"], "24000")
-        self.assertIn("application/octet-stream", response.headers["content-type"])
+        self.assertIn("audio/pcm", response.headers["content-type"])
         self.assertEqual(pipeline.calls, [("hello", "af_heart")])
+
+    def test_tts_uses_settings_default_voice_and_ignores_model(self):
+        service, pipeline, _ = _service()
+        app = create_app(settings=_settings(voice="bf_emma"), inference_service=service)
+
+        with TestClient(app) as client:
+            pipeline.calls.clear()
+            response = client.post(
+                "/v1/audio/speech",
+                json={"model": "an-ignored-model", "input": "hello"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(pipeline.calls, [("hello", "bf_emma")])
+
+    def test_tts_rejects_non_pcm_response_format(self):
+        service, pipeline, _ = _service()
+        app = create_app(inference_service=service)
+
+        with TestClient(app) as client:
+            pipeline.calls.clear()
+            response = client.post(
+                "/v1/audio/speech",
+                json={"model": "kokoro", "input": "hello", "response_format": "wav"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(pipeline.calls, [])
 
     def test_tts_maps_synthesis_failure_to_500(self):
         pipeline = FakeKokoroPipeline([], fail=RuntimeError("synth boom"))
@@ -236,7 +266,7 @@ class TestTtsRoutes(unittest.TestCase):
         app = create_app(inference_service=service)
 
         with TestClient(app) as client:
-            response = client.post("/v1/tts/kokoro", json={"text": "hi"})
+            response = client.post("/v1/audio/speech", json={"model": "kokoro", "input": "hi"})
 
         self.assertEqual(response.status_code, 500)
         self.assertIn("synth boom", response.json()["detail"])
@@ -271,7 +301,7 @@ class TestSttRoutes(unittest.TestCase):
 
         with TestClient(app) as client:
             response = client.post(
-                "/v1/stt", files={"audio": ("empty.webm", b"", "audio/webm")}
+                "/v1/audio/transcriptions", files={"file": ("empty.webm", b"", "audio/webm")}
             )
 
         self.assertEqual(response.status_code, 400)
@@ -287,7 +317,7 @@ class TestSttRoutes(unittest.TestCase):
 
         with TestClient(app) as client:
             response = client.post(
-                "/v1/stt", files={"audio": ("r.webm", b"data", "audio/webm")}
+                "/v1/audio/transcriptions", files={"file": ("r.webm", b"data", "audio/webm")}
             )
 
         self.assertEqual(response.status_code, 422)
@@ -314,7 +344,7 @@ class TestSttRoutes(unittest.TestCase):
 
         with TestClient(app) as client:
             response = client.post(
-                "/v1/stt", files={"audio": ("r.webm", b"raw", "audio/webm")}
+                "/v1/audio/transcriptions", files={"file": ("r.webm", b"raw", "audio/webm")}
             )
 
         self.assertEqual(response.status_code, 200)
@@ -333,7 +363,7 @@ class TestSttRoutes(unittest.TestCase):
 
         with TestClient(app) as client:
             response = client.post(
-                "/v1/stt", files={"audio": ("r.webm", b"raw", "audio/webm")}
+                "/v1/audio/transcriptions", files={"file": ("r.webm", b"raw", "audio/webm")}
             )
 
         self.assertEqual(response.status_code, 500)
@@ -362,7 +392,7 @@ class TestSttRoutes(unittest.TestCase):
                 async with httpx.AsyncClient(transport=transport, base_url="http://voice") as client:
                     started = time.monotonic()
                     stt = asyncio.create_task(client.post(
-                        "/v1/stt", files={"audio": ("r.webm", b"raw", "audio/webm")}
+                        "/v1/audio/transcriptions", files={"file": ("r.webm", b"raw", "audio/webm")}
                     ))
                     await asyncio.sleep(0.1)
                     health = await client.get("/health")
