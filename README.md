@@ -60,3 +60,9 @@ python -m venv /path/to/voice-venv
 /path/to/voice-venv/bin/pip install -r requirements-test.txt
 /path/to/voice-venv/bin/python -m unittest discover -s tests -v
 ```
+
+## Design
+
+Settings resolve once per process from the environment in `src/settings.py` (lowercased `TTS_PROVIDER` default `kokoro`; `STT_MODEL_ID` default Parakeet ID; device `cuda:{CUDA_VISIBLE_DEVICES}` verbatim, else `cuda:0`/`cpu`). `service.py` owns one lifespan-built `InferenceService` shared via `app.state` (Kokoro loads only for the kokoro provider, STT always; load failures propagate except Kokoro warmup/`torch.compile` warnings; explicit readiness). `main.py` builds apps through `create_app` with routes on a router; every route resolves the same lifespan-owned service.
+
+Streaming producers use a bounded four-item queue; consumer close/cancellation signals cooperative producer cancellation at sentence boundaries. Non-streaming Kokoro/STT jobs are tracked alongside streaming producers: a cancelled waiter does not interrupt inference or release its STT staging file, and the worker cleans up before delivering its result. Lifespan shutdown rejects new jobs and joins tracked streams and non-streaming jobs off-loop under one shared five-second deadline, retaining and warning about workers still alive. In-flight GPU inference cannot be forcibly stopped; GPU/device behavior is unmeasured.
