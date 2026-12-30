@@ -50,5 +50,47 @@ class TestStartupDefaults(unittest.TestCase):
         self.assertEqual(settings.default_voice, "bf_emma")
 
 
+class TestLightweightMode(unittest.TestCase):
+    @staticmethod
+    def _no_probe():
+        raise AssertionError("lightweight mode must not touch CUDA")
+
+    def test_resolves_to_cpu_without_probing_cuda(self):
+        settings = resolve_settings(
+            env={"VOICE_MODE": "Lightweight", "CUDA_VISIBLE_DEVICES": "0"},
+            cuda_available=self._no_probe,
+        )
+
+        self.assertEqual(settings.mode, "lightweight")
+        self.assertEqual(settings.device, "cpu")
+        self.assertEqual(settings.stt_model_id, "ai-sage/GigaAM-Multilingual-v2")
+        self.assertEqual(settings.stt_language, "auto")
+        self.assertEqual(settings.cpu_threads, 4)
+
+    def test_language_threads_and_model_directory_are_configurable(self):
+        settings = resolve_settings(
+            env={
+                "VOICE_MODE": "lightweight",
+                "STT_LANGUAGE": "EN",
+                "STT_MODEL_DIR": "/models/x",
+                "VOICE_CPU_THREADS": "2",
+            },
+            cuda_available=self._no_probe,
+        )
+
+        self.assertEqual(settings.stt_language, "en")
+        self.assertEqual(settings.stt_model_dir, "/models/x")
+        self.assertEqual(settings.cpu_threads, 2)
+
+    def test_quality_is_the_default_and_other_modes_are_refused(self):
+        settings = resolve_settings(env={}, cuda_available=lambda: False)
+
+        self.assertEqual(settings.mode, "quality")
+        with self.assertRaisesRegex(ValueError, "VOICE_MODE"):
+            resolve_settings(env={"VOICE_MODE": "fast"}, cuda_available=lambda: False)
+        with self.assertRaisesRegex(ValueError, "VOICE_CPU_THREADS"):
+            resolve_settings(env={"VOICE_MODE": "lightweight", "VOICE_CPU_THREADS": "0"})
+
+
 if __name__ == "__main__":
     unittest.main()

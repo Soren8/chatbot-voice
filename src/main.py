@@ -1,4 +1,4 @@
-"""FastAPI voice service — TTS (Kokoro) and STT (Parakeet).
+"""FastAPI voice service — TTS (Kokoro) and STT (Parakeet or GigaAM).
 
 ``create_app`` builds the app; ``lifespan`` resolves settings, takes the
 owned ``InferenceService``, and loads it — including factory-injected test
@@ -18,10 +18,11 @@ interrupted (cooperative boundary).
 """
 
 import asyncio
+import json
 import logging
 from contextlib import aclosing, asynccontextmanager
 
-from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -184,6 +185,54 @@ async def transcriptions(
         raise HTTPException(status_code=500, detail=str(exc))
 
     return {"text": text}
+
+
+@router.websocket("/v1/audio/transcriptions/stream")
+async def transcriptions_stream(websocket: WebSocket):
+    """Transcribe audio while it arrives.
+
+    The client sends binary messages of 16 kHz mono little-endian PCM16, then
+    the text message ``{"type":"finish"}``. The service answers with
+    ``{"type":"delta","text":...}`` as words complete, and last with
+    ``{"type":"done","text":...}`` (the whole transcript) or
+    ``{"type":"error"}``. The handshake is refused when the loaded STT model
+    cannot stream.
+    """
+    service: InferenceService = websocket.app.state.inference_service
+    if not service.stt_streaming:
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    transcript = ""
+    try:
+        stream = await service.open_stt_stream()
+        finished = False
+        while not finished:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            pcm = message.get("bytes")
+            if pcm is not None:
+                text = await service.feed_stt_stream(stream, pcm)
+            elif json.loads(message["text"]).get("type") == "finish":
+                text = await service.finish_stt_stream(stream)
+                finished = True
+            else:
+                raise ValueError("unknown message type")
+            transcript += text
+            if text:
+                await websocket.send_json({"type": "delta", "text": text})
+        await websocket.send_json({"type": "done", "text": transcript.strip()})
+        await websocket.close()
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        logger.exception("Streaming transcription failed")
+        try:
+            await websocket.send_json({"type": "error"})
+            await websocket.close(code=1011)
+        except (RuntimeError, WebSocketDisconnect):
+            pass
 
 
 # Production app: constructed after all routes are registered so

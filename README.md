@@ -1,6 +1,13 @@
 # Chatbot Voice Service
 
-A standalone FastAPI service for Kokoro text-to-speech and NVIDIA Parakeet speech-to-text. It does not read or depend on the chatbot-rust `.config.yml`.
+A standalone FastAPI service for Kokoro text-to-speech and speech-to-text, in one of two modes:
+
+| `VOICE_MODE` | Text-to-speech | Speech-to-text | Runs on |
+| --- | --- | --- | --- |
+| `quality` (default) | Kokoro | NVIDIA Parakeet | GPU |
+| `lightweight` | Kokoro | GigaAM Multilingual v2 (int8), streaming | CPU, no CUDA context |
+
+It does not read or depend on the chatbot-rust `.config.yml`.
 
 ## API
 
@@ -24,6 +31,12 @@ curl http://127.0.0.1:5100/v1/audio/transcriptions \
   -F 'file=@recording.webm' -F 'model=parakeet'
 ```
 
+### `WebSocket /v1/audio/transcriptions/stream`
+
+Transcribes speech while it is being spoken. Lightweight mode only; in quality mode the handshake is refused.
+
+The client sends binary messages of raw 16 kHz mono 16-bit little-endian PCM, split anywhere, then the text message `{"type":"finish"}`. The server sends `{"type":"delta","text":"..."}` with the text to append, roughly every 0.64 s of speech, and ends with `{"type":"done","text":"..."}`, the whole transcript, or `{"type":"error"}`.
+
 ### `POST /v1/tts/kokoro/stream`
 
 Streams Kokoro PCM sentence chunks. The JSON body takes `text` and optional `voice`.
@@ -39,10 +52,14 @@ Returns service health and model-loaded flags.
 
 ## Environment
 
+- `VOICE_MODE` (default `quality`; or `lightweight`)
 - `TTS_PROVIDER` (default `kokoro`)
 - `TTS_VOICE` (default `af_heart`)
-- `STT_MODEL_ID` (default `nvidia/parakeet-tdt-0.6b-v2`)
-- `CUDA_VISIBLE_DEVICES` (default `0`)
+- `STT_MODEL_ID` (default `nvidia/parakeet-tdt-0.6b-v2`; quality mode)
+- `CUDA_VISIBLE_DEVICES` (default `0`; quality mode)
+- `STT_LANGUAGE` (default `auto`; or a code such as `en`; lightweight mode)
+- `VOICE_CPU_THREADS` (default `4`; lightweight mode)
+- `STT_MODEL_DIR` (default `/app/models/gigaam`; lightweight mode)
 
 ## Run with Docker Compose
 
@@ -50,6 +67,14 @@ Returns service health and model-loaded flags.
 docker compose up --build -d
 docker compose logs -f voice-service
 ```
+
+For lightweight mode, which needs no GPU and about 3 GB of RAM:
+
+```sh
+docker compose -f docker-compose.lightweight.yml up --build -d
+```
+
+Its image build downloads the GigaAM checkpoint and exports it to int8 ONNX with `export_gigaam.py`, so the first build is slow and the finished image contains the model.
 
 The Compose service binds `./data` and `./model_cache` in the project directory. Keep `./model_cache` on bulk storage; model downloads can take time on first startup.
 
@@ -63,6 +88,8 @@ python -m venv /path/to/voice-venv
 
 ## Design
 
-Settings resolve once per process from the environment in `src/settings.py` (lowercased `TTS_PROVIDER` default `kokoro`; `STT_MODEL_ID` default Parakeet ID; device `cuda:{CUDA_VISIBLE_DEVICES}` verbatim, else `cuda:0`/`cpu`). `service.py` owns one lifespan-built `InferenceService` shared via `app.state` (Kokoro loads only for the kokoro provider, STT always; load failures propagate except Kokoro warmup/`torch.compile` warnings; explicit readiness). `main.py` builds apps through `create_app` with routes on a router; every route resolves the same lifespan-owned service.
+Settings resolve once per process from the environment in `src/settings.py` (lowercased `TTS_PROVIDER` default `kokoro`; `STT_MODEL_ID` default Parakeet ID; device `cpu` in lightweight mode, otherwise `cuda:{CUDA_VISIBLE_DEVICES}` verbatim, else `cuda:0`/`cpu`). `service.py` owns one lifespan-built `InferenceService` shared via `app.state` (Kokoro loads only for the kokoro provider, STT always; load failures propagate except Kokoro warmup/`torch.compile` warnings; explicit readiness). `main.py` builds apps through `create_app` with routes on a router; every route resolves the same lifespan-owned service.
+
+`gigaam.py` runs GigaAM with numpy and ONNX Runtime alone. Audio is encoded once, in 640 ms blocks, with the encoder and decoder state carried between them, so text already sent is never revised. A streaming session holds its own state; sessions share the loaded model.
 
 Streaming producers use a bounded four-item queue; consumer close/cancellation signals cooperative producer cancellation at sentence boundaries. Non-streaming Kokoro/STT jobs are tracked alongside streaming producers: a cancelled waiter does not interrupt inference or release its STT staging file, and the worker cleans up before delivering its result. Lifespan shutdown rejects new jobs and joins tracked streams and non-streaming jobs off-loop under one shared five-second deadline, retaining and warning about workers still alive. In-flight GPU inference cannot be forcibly stopped; GPU/device behavior is unmeasured.

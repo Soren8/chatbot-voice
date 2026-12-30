@@ -1,4 +1,4 @@
-"""Owned Kokoro TTS / Parakeet STT inference.
+"""Owned Kokoro TTS and Parakeet or GigaAM STT inference.
 
 One ``InferenceService`` per process, built in FastAPI lifespan from
 ``VoiceSettings`` and shared by all routes via ``app.state``. ``load_models``
@@ -12,7 +12,9 @@ never resubmitted, never evicted) and polls it with cancellation. The consumer
 only signals ``cancel`` and never unregisters; the producer unregisters after
 exit. Production non-streaming work (``synthesize_kokoro_async``,
 ``transcribe_async``, ``transcribe_wav_async``) admits one daemon worker per
-call in ``_jobs``. STT staging and inference share one worker-owned lifetime.
+call in ``_jobs``, as does each step of a live transcription
+(``open_stt_stream``, ``feed_stt_stream``, ``finish_stt_stream``).
+STT staging and inference share one worker-owned lifetime.
 Waiter cancellation abandons the future; a staging worker skips inference
 when cancellation is observed after writing and removes its file before exit.
 In-flight inference continues to its cooperative boundary.
@@ -38,7 +40,7 @@ import time
 import wave
 from typing import Any, AsyncGenerator, Callable, Optional
 
-from .settings import VoiceSettings
+from .settings import MODE_LIGHTWEIGHT, VoiceSettings
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +159,19 @@ class InferenceService:
             logger.info("STT model loaded.")
             return
 
+        if self.settings.mode == MODE_LIGHTWEIGHT:
+            from .gigaam import GigaAm
+
+            logger.info("Loading STT model from %s", self.settings.stt_model_dir)
+            self._stt_model = GigaAm.load(
+                self.settings.stt_model_dir,
+                threads=self.settings.cpu_threads,
+                language=self.settings.stt_language,
+            )
+            self._stt_loaded = True
+            logger.info("STT model loaded.")
+            return
+
         import torch  # type: ignore
 
         import nemo.collections.asr as nemo_asr  # type: ignore
@@ -215,6 +230,8 @@ class InferenceService:
         from kokoro import KPipeline  # type: ignore
 
         logger.info("Loading Kokoro TTS pipeline on %s", self.settings.device)
+        if self.settings.mode == MODE_LIGHTWEIGHT:
+            torch.set_num_threads(self.settings.cpu_threads)
         self._kokoro_pipeline = KPipeline(lang_code="a", device=self.settings.device)
         self._warmup_kokoro()
         self._kokoro_loaded = True
@@ -622,6 +639,25 @@ class InferenceService:
         if hasattr(hyp, "text"):
             return hyp.text.strip()
         return str(hyp).strip()
+
+    @property
+    def stt_streaming(self) -> bool:
+        """Whether the loaded STT model transcribes audio while it arrives."""
+        return hasattr(self._stt_model, "open_stream")
+
+    async def open_stt_stream(self) -> Any:
+        """Tracked start of one utterance; pass the result to the calls below."""
+        return await self._run_blocking_job(
+            self._stt_model.open_stream, job_kind="STT streaming"
+        )
+
+    async def feed_stt_stream(self, stream: Any, pcm: bytes) -> str:
+        """Tracked decode of more 16 kHz mono PCM16; returns the new text."""
+        return await self._run_blocking_job(stream.feed, pcm, job_kind="STT streaming")
+
+    async def finish_stt_stream(self, stream: Any) -> str:
+        """Tracked decode of the final partial block; returns the new text."""
+        return await self._run_blocking_job(stream.finish, job_kind="STT streaming")
 
     async def transcribe_async(self, audio_path: str) -> str:
         """Tracked transcription; owns the staging file until settle."""
