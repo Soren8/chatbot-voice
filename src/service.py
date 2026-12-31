@@ -40,7 +40,7 @@ import time
 import wave
 from typing import Any, AsyncGenerator, Callable, Optional
 
-from .settings import MODE_LIGHTWEIGHT, VoiceSettings
+from .settings import MODE_LIGHTWEIGHT, STT_TINYASR, VoiceSettings
 
 logger = logging.getLogger(__name__)
 
@@ -160,10 +160,13 @@ class InferenceService:
             return
 
         if self.settings.mode == MODE_LIGHTWEIGHT:
-            from .gigaam import GigaAm
+            if self.settings.stt_model == STT_TINYASR:
+                from .tinyasr import TinyAsr as Model
+            else:
+                from .gigaam import GigaAm as Model
 
             logger.info("Loading STT model from %s", self.settings.stt_model_dir)
-            self._stt_model = GigaAm.load(
+            self._stt_model = Model.load(
                 self.settings.stt_model_dir,
                 threads=self.settings.cpu_threads,
                 language=self.settings.stt_language,

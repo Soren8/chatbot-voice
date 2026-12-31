@@ -1,9 +1,11 @@
 """Voice-service settings resolved once at startup.
 
-``VOICE_MODE`` selects ``"lightweight"`` (default: Kokoro and streaming GigaAM on
-the CPU) or ``"quality"`` (Kokoro and Parakeet on the GPU). Lightweight mode
+``VOICE_MODE`` selects ``"lightweight"`` (default: Kokoro and a streaming
+speech-to-text model on the CPU) or ``"quality"`` (Kokoro and Parakeet on the GPU). Lightweight mode
 never probes CUDA and always resolves ``device`` to ``"cpu"``; it reads
-``STT_MODEL_DIR``, ``STT_LANGUAGE`` and ``VOICE_CPU_THREADS``.
+``STT_MODEL`` (``"gigaam"``, the default, or ``"tinyasr"``), ``STT_MODEL_DIR``,
+``STT_LANGUAGE`` and ``VOICE_CPU_THREADS``. TinyASR cannot detect the language,
+so ``auto`` means English there.
 
 ``tts_provider`` comes from ``TTS_PROVIDER`` (lowercased, default
 ``"kokoro"``); ``default_voice`` comes from ``TTS_VOICE`` (default
@@ -24,8 +26,15 @@ DEFAULT_VOICE = "af_heart"
 DEFAULT_STT_MODEL_ID = "nvidia/parakeet-tdt-0.6b-v2"
 MODE_QUALITY = "quality"
 MODE_LIGHTWEIGHT = "lightweight"
+STT_GIGAAM = "gigaam"
+STT_TINYASR = "tinyasr"
 LIGHTWEIGHT_STT_MODEL_ID = "ai-sage/GigaAM-Multilingual-v2"
-DEFAULT_STT_MODEL_DIR = "/app/models/gigaam"
+LIGHTWEIGHT_STT_MODEL_IDS = {
+    STT_GIGAAM: LIGHTWEIGHT_STT_MODEL_ID,
+    STT_TINYASR: "dkaraush/tinyasr",
+}
+STT_MODELS_ROOT = "/app/models"
+DEFAULT_STT_MODEL_DIR = f"{STT_MODELS_ROOT}/{STT_GIGAAM}"
 DEFAULT_STT_LANGUAGE = "auto"
 DEFAULT_CPU_THREADS = 4
 KOKORO_SAMPLE_RATE = 24000
@@ -74,6 +83,7 @@ class VoiceSettings:
     kokoro_sample_rate: int = KOKORO_SAMPLE_RATE
     parakeet_sample_rate: int = PARAKEET_SAMPLE_RATE
     mode: str = MODE_QUALITY
+    stt_model: str = STT_GIGAAM
     stt_model_dir: str = DEFAULT_STT_MODEL_DIR
     stt_language: str = DEFAULT_STT_LANGUAGE
     cpu_threads: int = DEFAULT_CPU_THREADS
@@ -96,14 +106,25 @@ def resolve_settings(
         cpu_threads = int(mapping.get("VOICE_CPU_THREADS", DEFAULT_CPU_THREADS))
         if cpu_threads < 1:
             raise ValueError("VOICE_CPU_THREADS must be at least 1")
+        stt_model = str(mapping.get("STT_MODEL", STT_GIGAAM)).lower()
+        if stt_model not in LIGHTWEIGHT_STT_MODEL_IDS:
+            raise ValueError(
+                f"STT_MODEL must be {STT_GIGAAM!r} or {STT_TINYASR!r}, not {stt_model!r}"
+            )
+        stt_language = str(mapping.get("STT_LANGUAGE", DEFAULT_STT_LANGUAGE)).lower()
+        if stt_model == STT_TINYASR and stt_language == "auto":
+            stt_language = "en"
         return VoiceSettings(
             device="cpu",
-            stt_model_id=LIGHTWEIGHT_STT_MODEL_ID,
+            stt_model_id=LIGHTWEIGHT_STT_MODEL_IDS[stt_model],
             tts_provider=tts_provider,
             default_voice=default_voice,
             mode=mode,
-            stt_model_dir=str(mapping.get("STT_MODEL_DIR", DEFAULT_STT_MODEL_DIR)),
-            stt_language=str(mapping.get("STT_LANGUAGE", DEFAULT_STT_LANGUAGE)).lower(),
+            stt_model=stt_model,
+            stt_model_dir=str(
+                mapping.get("STT_MODEL_DIR", f"{STT_MODELS_ROOT}/{stt_model}")
+            ),
+            stt_language=stt_language,
             cpu_threads=cpu_threads,
         )
     if mode != MODE_QUALITY:

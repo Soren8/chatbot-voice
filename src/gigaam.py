@@ -10,11 +10,12 @@ encoder step (~65 ms) after it is spoken.
 from __future__ import annotations
 
 import json
-import wave
 from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
+
+from .audio_utils import read_wav_pcm
 
 SAMPLE_RATE = 16000
 N_FFT = 320
@@ -124,14 +125,8 @@ class GigaAm:
         """Transcribe 16 kHz mono 16-bit WAV files."""
         texts = []
         for path in paths:
-            with wave.open(path, "rb") as wav:
-                if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (
-                    SAMPLE_RATE, 1, 2,
-                ):
-                    raise ValueError("audio must be 16 kHz mono 16-bit WAV")
-                pcm = wav.readframes(wav.getnframes())
             stream = self.open_stream()
-            texts.append(stream.feed(pcm) + stream.finish())
+            texts.append(stream.feed(read_wav_pcm(path)) + stream.finish())
         return texts
 
 
