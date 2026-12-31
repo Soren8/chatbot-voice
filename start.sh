@@ -4,7 +4,7 @@
 # then launches uvicorn.  Subsequent starts skip downloading entirely.
 set -euo pipefail
 
-export VOICE_MODE="${VOICE_MODE:-quality}"
+export VOICE_MODE="${VOICE_MODE:-lightweight}"
 STT_MODEL="${STT_MODEL_ID:-nvidia/parakeet-tdt-0.6b-v2}"
 export TTS_PROVIDER="${TTS_PROVIDER:-kokoro}"
 if [ "$VOICE_MODE" = "lightweight" ]; then

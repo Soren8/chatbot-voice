@@ -2,7 +2,12 @@
 
 import unittest
 
-from src.settings import DEFAULT_STT_MODEL_ID, resolve_device, resolve_settings
+from src.settings import (
+    DEFAULT_STT_MODEL_ID,
+    LIGHTWEIGHT_STT_MODEL_ID,
+    resolve_device,
+    resolve_settings,
+)
 
 
 class TestDeviceResolution(unittest.TestCase):
@@ -26,11 +31,11 @@ class TestDeviceResolution(unittest.TestCase):
 
 class TestStartupDefaults(unittest.TestCase):
     def test_empty_env_resolves_documented_defaults(self):
-        settings = resolve_settings(env={}, cuda_available=lambda: False)
+        settings = resolve_settings(env={}, cuda_available=lambda: True)
 
         self.assertEqual(settings.tts_provider, "kokoro")
         self.assertEqual(settings.default_voice, "af_heart")
-        self.assertEqual(settings.stt_model_id, DEFAULT_STT_MODEL_ID)
+        self.assertEqual(settings.stt_model_id, LIGHTWEIGHT_STT_MODEL_ID)
         self.assertEqual(settings.device, "cpu")
         self.assertEqual(settings.kokoro_sample_rate, 24000)
         self.assertEqual(settings.parakeet_sample_rate, 16000)
@@ -38,6 +43,7 @@ class TestStartupDefaults(unittest.TestCase):
     def test_environment_overrides_are_used_and_provider_lowercased(self):
         settings = resolve_settings(
             env={
+                "VOICE_MODE": "quality",
                 "STT_MODEL_ID": "custom/stt-model",
                 "TTS_PROVIDER": "Fish",
                 "TTS_VOICE": "bf_emma",
@@ -82,14 +88,25 @@ class TestLightweightMode(unittest.TestCase):
         self.assertEqual(settings.stt_model_dir, "/models/x")
         self.assertEqual(settings.cpu_threads, 2)
 
-    def test_quality_is_the_default_and_other_modes_are_refused(self):
-        settings = resolve_settings(env={}, cuda_available=lambda: False)
+    def test_lightweight_is_the_default_and_other_modes_are_refused(self):
+        settings = resolve_settings(env={}, cuda_available=self._no_probe)
 
-        self.assertEqual(settings.mode, "quality")
+        self.assertEqual(settings.mode, "lightweight")
         with self.assertRaisesRegex(ValueError, "VOICE_MODE"):
             resolve_settings(env={"VOICE_MODE": "fast"}, cuda_available=lambda: False)
         with self.assertRaisesRegex(ValueError, "VOICE_CPU_THREADS"):
             resolve_settings(env={"VOICE_MODE": "lightweight", "VOICE_CPU_THREADS": "0"})
+
+
+class TestQualityMode(unittest.TestCase):
+    def test_resolves_to_parakeet_on_the_gpu(self):
+        settings = resolve_settings(
+            env={"VOICE_MODE": "quality"}, cuda_available=lambda: True
+        )
+
+        self.assertEqual(settings.mode, "quality")
+        self.assertEqual(settings.stt_model_id, DEFAULT_STT_MODEL_ID)
+        self.assertEqual(settings.device, "cuda:0")
 
 
 if __name__ == "__main__":

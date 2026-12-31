@@ -1,7 +1,7 @@
 """Voice-service settings resolved once at startup.
 
-``VOICE_MODE`` selects ``"quality"`` (default: Kokoro and Parakeet on the GPU)
-or ``"lightweight"`` (Kokoro and streaming GigaAM on the CPU). Lightweight mode
+``VOICE_MODE`` selects ``"lightweight"`` (default: Kokoro and streaming GigaAM on
+the CPU) or ``"quality"`` (Kokoro and Parakeet on the GPU). Lightweight mode
 never probes CUDA and always resolves ``device`` to ``"cpu"``; it reads
 ``STT_MODEL_DIR``, ``STT_LANGUAGE`` and ``VOICE_CPU_THREADS``.
 
@@ -91,7 +91,7 @@ def resolve_settings(
     mapping: Mapping[str, str] = env if env is not None else os.environ
     tts_provider = str(mapping.get("TTS_PROVIDER", DEFAULT_TTS_PROVIDER)).lower()
     default_voice = str(mapping.get("TTS_VOICE", DEFAULT_VOICE))
-    mode = str(mapping.get("VOICE_MODE", MODE_QUALITY)).lower()
+    mode = str(mapping.get("VOICE_MODE", MODE_LIGHTWEIGHT)).lower()
     if mode == MODE_LIGHTWEIGHT:
         cpu_threads = int(mapping.get("VOICE_CPU_THREADS", DEFAULT_CPU_THREADS))
         if cpu_threads < 1:
@@ -117,4 +117,5 @@ def resolve_settings(
         stt_model_id=stt_model_id,
         tts_provider=tts_provider,
         default_voice=default_voice,
+        mode=mode,
     )

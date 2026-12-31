@@ -1,9 +1,43 @@
 services:
   voice-service:
+    # VOICE_MODE is "lightweight" (CPU only) or "quality" (GPU); set it in .env.
+    extends:
+      service: ${VOICE_MODE:-lightweight}
+    profiles: !reset []
+    image: chatbot-voice:${VOICE_MODE:-lightweight}
     build:
       context: .
-      target: prod
+      target: ${VOICE_MODE:-lightweight}
     restart: always
+    volumes:
+      - ./data:/app/data
+      - ./model_cache:/app/model_cache
+    ports:
+      - "127.0.0.1:5100:5100"
+    environment:
+      VOICE_MODE: ${VOICE_MODE:-lightweight}
+      TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
+      TTS_VOICE: ${TTS_VOICE:-af_heart}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5100/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 1800s
+
+  # What each mode adds to voice-service; never started on their own.
+  lightweight:
+    profiles: [mode]
+    environment:
+      STT_LANGUAGE: ${STT_LANGUAGE:-auto}
+      VOICE_CPU_THREADS: ${VOICE_CPU_THREADS:-4}
+
+  quality:
+    profiles: [mode]
+    environment:
+      NEMO_CACHE_DIR: /app/model_cache/nemo
+      STT_MODEL_ID: ${STT_MODEL_ID:-nvidia/parakeet-tdt-0.6b-v2}
+      CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
     deploy:
       resources:
         reservations:
@@ -11,20 +45,3 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    volumes:
-      - ./data:/app/data
-      - ./model_cache:/app/model_cache
-    ports:
-      - "127.0.0.1:5100:5100"
-    environment:
-      NEMO_CACHE_DIR: /app/model_cache/nemo
-      TTS_PROVIDER: ${TTS_PROVIDER:-kokoro}
-      TTS_VOICE: ${TTS_VOICE:-af_heart}
-      STT_MODEL_ID: ${STT_MODEL_ID:-nvidia/parakeet-tdt-0.6b-v2}
-      CUDA_VISIBLE_DEVICES: ${CUDA_VISIBLE_DEVICES:-0}
-    healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5100/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 10
-      start_period: 1800s

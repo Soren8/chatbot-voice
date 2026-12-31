@@ -4,8 +4,8 @@ A standalone FastAPI service for Kokoro text-to-speech and speech-to-text, in on
 
 | `VOICE_MODE` | Text-to-speech | Speech-to-text | Runs on |
 | --- | --- | --- | --- |
-| `quality` (default) | Kokoro | NVIDIA Parakeet | GPU |
-| `lightweight` | Kokoro | GigaAM Multilingual v2 (int8), streaming | CPU, no CUDA context |
+| `lightweight` (default) | Kokoro | GigaAM Multilingual v2 (int8), streaming | CPU, no GPU attached |
+| `quality` | Kokoro | NVIDIA Parakeet | GPU |
 
 It does not read or depend on the chatbot-rust `.config.yml`.
 
@@ -52,7 +52,7 @@ Returns service health and model-loaded flags.
 
 ## Environment
 
-- `VOICE_MODE` (default `quality`; or `lightweight`)
+- `VOICE_MODE` (default `lightweight`; or `quality`)
 - `TTS_PROVIDER` (default `kokoro`)
 - `TTS_VOICE` (default `af_heart`)
 - `STT_MODEL_ID` (default `nvidia/parakeet-tdt-0.6b-v2`; quality mode)
@@ -68,13 +68,13 @@ docker compose up --build -d
 docker compose logs -f voice-service
 ```
 
-For lightweight mode, which needs no GPU and about 3 GB of RAM:
+To change the mode, set it in `.env` next to `docker-compose.yml` and run the same command again:
 
 ```sh
-docker compose -f docker-compose.lightweight.yml up --build -d
+VOICE_MODE=quality
 ```
 
-Its image build downloads the GigaAM checkpoint and exports it to int8 ONNX with `export_gigaam.py`, so the first build is slow and the finished image contains the model.
+Lightweight mode uses about 3 GB of RAM. Its image build downloads the GigaAM checkpoint and exports it to int8 ONNX with `export_gigaam.py`, so the first build is slow and the finished image contains the model.
 
 The Compose service binds `./data` and `./model_cache` in the project directory. Keep `./model_cache` on bulk storage; model downloads can take time on first startup.
 

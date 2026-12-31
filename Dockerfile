@@ -44,7 +44,7 @@ EXPOSE 5100
 
 CMD ["bash", "./start.sh"]
 
-FROM pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be AS prod
+FROM pytorch/pytorch:2.11.0-cuda12.8-cudnn9-runtime@sha256:eee11b3b3872a8c838e35ef48f08b2d5def2080902c7f666831310ca1a0ef2be AS quality
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -75,6 +75,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY src/ ./src/
 COPY start.sh .
 RUN chmod +x start.sh
+
+ENV VOICE_MODE=quality
 
 EXPOSE 5100
 
