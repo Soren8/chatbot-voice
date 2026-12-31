@@ -1,14 +1,5 @@
 import os
 import tempfile
-import wave
-
-
-def read_wav_pcm(path: str) -> bytes:
-    """Return the samples of a 16 kHz mono 16-bit WAV file; refuse any other."""
-    with wave.open(path, "rb") as wav:
-        if (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) != (16000, 1, 2):
-            raise ValueError("audio must be 16 kHz mono 16-bit WAV")
-        return wav.readframes(wav.getnframes())
 
 
 def webm_to_wav_bytes(audio_bytes: bytes, target_sr: int = 16000) -> bytes:

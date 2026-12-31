@@ -5,7 +5,7 @@
 set -euo pipefail
 
 export VOICE_MODE="${VOICE_MODE:-lightweight}"
-PARAKEET_MODEL="${STT_MODEL_ID:-nvidia/parakeet-tdt-0.6b-v2}"
+STT_MODEL="${STT_MODEL_ID:-nvidia/parakeet-tdt-0.6b-v2}"
 export TTS_PROVIDER="${TTS_PROVIDER:-kokoro}"
 if [ "$VOICE_MODE" = "lightweight" ]; then
     export CUDA_VISIBLE_DEVICES=""
@@ -28,11 +28,11 @@ PYEOF
 fi
 
 if [ "$VOICE_MODE" != "lightweight" ]; then
-echo "[start] ensuring STT model cached: ${PARAKEET_MODEL}"
+echo "[start] ensuring STT model cached: ${STT_MODEL}"
 python3 - <<PYEOF
 import os, nemo.collections.asr as nemo_asr
 # from_pretrained downloads to NEMO_CACHE_DIR on cache miss; no-op on hit
-model = nemo_asr.models.ASRModel.from_pretrained("${PARAKEET_MODEL}")
+model = nemo_asr.models.ASRModel.from_pretrained("${STT_MODEL}")
 del model   # free memory before uvicorn takes over
 print("[start] STT model cache ready.", flush=True)
 PYEOF

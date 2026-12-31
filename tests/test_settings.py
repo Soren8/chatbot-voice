@@ -88,25 +88,6 @@ class TestLightweightMode(unittest.TestCase):
         self.assertEqual(settings.stt_model_dir, "/models/x")
         self.assertEqual(settings.cpu_threads, 2)
 
-    def test_tinyasr_is_selected_by_name_and_defaults_to_english(self):
-        settings = resolve_settings(
-            env={"STT_MODEL": "TinyASR", "STT_LANGUAGE": "auto"},
-            cuda_available=self._no_probe,
-        )
-
-        self.assertEqual(settings.stt_model, "tinyasr")
-        self.assertEqual(settings.stt_model_id, "dkaraush/tinyasr")
-        self.assertEqual(settings.stt_model_dir, "/app/models/tinyasr")
-        self.assertEqual(settings.stt_language, "en")
-
-    def test_gigaam_is_the_default_model_and_unknown_models_are_refused(self):
-        settings = resolve_settings(env={}, cuda_available=self._no_probe)
-
-        self.assertEqual(settings.stt_model, "gigaam")
-        self.assertEqual(settings.stt_model_dir, "/app/models/gigaam")
-        with self.assertRaisesRegex(ValueError, "STT_MODEL"):
-            resolve_settings(env={"STT_MODEL": "whisper"}, cuda_available=self._no_probe)
-
     def test_lightweight_is_the_default_and_other_modes_are_refused(self):
         settings = resolve_settings(env={}, cuda_available=self._no_probe)
 

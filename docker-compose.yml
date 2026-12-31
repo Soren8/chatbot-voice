@@ -29,7 +29,6 @@ services:
   lightweight:
     profiles: [mode]
     environment:
-      STT_MODEL: ${STT_MODEL:-gigaam}
       STT_LANGUAGE: ${STT_LANGUAGE:-auto}
       VOICE_CPU_THREADS: ${VOICE_CPU_THREADS:-4}
 
